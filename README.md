@@ -126,9 +126,12 @@ Body: { "eno": "user_id", "roleType": "ROLE_OPERATOR" }
 POST /api/users/delete
 Body: { "eno": "user_id" }
 
-# 캐시 무효화
+# 특정 사용자 캐시 무효화
 POST /api/users/cache/evict
 Body: { "eno": "user_id" }
+
+# 모든 사용자 캐시 무효화
+POST /api/users/cache/evict-all
 ```
 
 **인증 필요 API**: `Authorization: Bearer <access_token>` 헤더 필수
@@ -153,15 +156,48 @@ Body: { "eno": "user_id" }
 
 ### 프로젝트 구조
 
+**Clean Architecture** 기반 4계층 구조:
+
 ```
 src/main/java/com/hello/asset/
-├── domain/
-│   ├── auth/          # 인증 API (토큰 교환, 재발급, 로그아웃)
-│   └── user/          # 사용자 관리 (CRUD, 역할, 캐시)
-└── global/
-    ├── oauth/         # OAuth2 + JWT 인프라
-    └── common/        # 공통 설정 (Redis, Audit, Logging)
+├── domain/                  # 도메인 모델 & 비즈니스 로직
+│   ├── auth/                # 인증 도메인 (토큰, 역할)
+│   │   ├── model/           # 엔티티, VO
+│   │   └── ...
+│   └── user/                # 사용자 도메인
+│       ├── model/           # User 엔티티, VO
+│       ├── repository/      # Repository 인터페이스
+│       ├── event/           # 도메인 이벤트
+│       └── exception/       # 도메인 예외
+│
+├── application/             # 애플리케이션 서비스 (Use Cases)
+│   ├── auth/                # 인증 유스케이스
+│   │   └── AuthService      # 로그인, 로그아웃, 토큰 재발급
+│   └── user/                # 사용자 유스케이스
+│       ├── UserCacheService # 사용자 CRUD, 역할 관리
+│       └── dto/             # 서비스 레벨 DTO
+│
+├── infrastructure/          # 외부 의존성 & 기술 구현체
+│   ├── persistence/         # JPA 엔티티, 구현체
+│   │   ├── common/          # Audit 엔티티, Auditor
+│   │   └── user/            # UserEntity, RepositoryImpl
+│   ├── security/            # Spring Security & JWT
+│   │   ├── oauth/           # OAuth2 설정, 핸들러
+│   │   ├── jwt/             # JWT Provider, Filter
+│   │   └── filter/          # 인증 필터
+│   ├── redis/               # Redis 토큰 저장소
+│   ├── cache/               # 캐시 설정, 리스너
+│   └── common/              # P6Spy, Clock, Utils
+│
+└── interfaces/              # 외부 인터페이스 (API)
+    └── rest/                # REST API 컨트롤러
+        ├── auth/            # AuthController
+        └── user/            # UserController
 ```
+
+**계층 의존성**: `Interfaces` → `Application` → `Domain` ← `Infrastructure`
+- Domain은 외부 의존성 없음 (순수 비즈니스 로직)
+- Infrastructure는 Domain 인터페이스 구현
 
 ## 핵심 설계
 
