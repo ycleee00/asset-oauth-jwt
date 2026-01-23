@@ -3,7 +3,7 @@ spring:
     name: asset-oauth-jwt
 
   datasource:
-    driver-class-name: org.mariadb.jdbc.Driver
+    driver-class-name: com.mysql.cj.jdbc.Driver
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
@@ -36,7 +36,9 @@ spring:
     redis:
       host: ${REDIS_HOST}
       port: ${REDIS_PORT}
+      username: ${REDIS_USERNAME}
       password: ${REDIS_PASSWORD}
+      database: ${REDIS_DATABASE}
       timeout: 3000ms
       lettuce:
         pool:
