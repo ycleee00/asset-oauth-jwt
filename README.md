@@ -1,6 +1,6 @@
 # Asset OAuth2 JWT
 
-Spring Boot 3.5.9 기반 다중 소셜 로그인 및 JWT 인증 시스템
+Spring Boot 기반 OAuth2 소셜 로그인 및 JWT 인증 시스템
 
 ## 아키텍처
 
@@ -8,289 +8,135 @@ Spring Boot 3.5.9 기반 다중 소셜 로그인 및 JWT 인증 시스템
 
 ## 기술 스택
 
-- **Java 17** + **Spring Boot 3.5.9**
-- **Spring Security** (OAuth2 Client, JWT)
-- **MariaDB** + **Redis** (Lettuce, Redisson)
-- **QueryDSL 5.0.0**, JPA, P6Spy
-- **JJWT 0.12.3**
+- Java 17, Spring Boot 3.5.9, Spring Security 6.x
+- MySQL, Spring Data JPA, QueryDSL 5.0
+- Redis (Lettuce), Redisson 3.27.2
+- JJWT 0.12.3
 
 ## 빠른 시작
 
-### 1. 필수 요구사항
-
-- Java 17+
-- MariaDB 10.6+
-- Redis 6.0+
-
-### 2. 서비스 실행 (Docker)
+### 1. Docker 실행
 
 ```bash
-# MariaDB
-docker run -d --name mariadb \
-  -e MYSQL_ROOT_PASSWORD=your_password \
-  -e MYSQL_DATABASE=your_db \
-  -p 3306:3306 mariadb:10.6
-
-# Redis
-docker run -d --name redis \
-  -p 6379:6379 \
-  redis:7-alpine redis-server --requirepass your_password
+cd docker && docker-compose up -d
 ```
 
-### 3. 환경 변수 설정
+| 서비스 | 포트 | 사용자 | 비밀번호 |
+|--------|------|--------|----------|
+| MySQL  | 3306 | root   | root1234! |
+| Redis  | 6379 | root   | root1234! |
+
+### 2. 환경 변수
 
 ```bash
-# Database
-export DB_URL=jdbc:mariadb://localhost:3306/your_db?serverTimezone=Asia/Seoul&rewriteBatchedStatements=true
-export DB_USERNAME=root
-export DB_PASSWORD=your_password
+# OAuth2 (필수 - 각 Provider Console에서 발급)
+export GITHUB_CLIENT_ID=xxx
+export GITHUB_CLIENT_SECRET=xxx
+export GOOGLE_CLIENT_ID=xxx
+export GOOGLE_CLIENT_SECRET=xxx
+export KAKAO_CLIENT_ID=xxx
+export KAKAO_CLIENT_SECRET=xxx
+export NAVER_CLIENT_ID=xxx
+export NAVER_CLIENT_SECRET=xxx
 
-# Redis
-export REDIS_HOST=localhost
-export REDIS_PORT=6379
-export REDIS_PASSWORD=your_password
-
-# OAuth2 Provider (GitHub, Google, Kakao, Naver)
-export GITHUB_CLIENT_ID=your_client_id
-export GITHUB_CLIENT_SECRET=your_client_secret
-# ... 나머지 provider도 동일
-
-# JWT
-export JWT_SECRET=your-secret-key-min-32-characters-long
-export JWT_ACCESS_EXPIRE=900000    # 15분
-export JWT_REFRESH_EXPIRE=86400000 # 1일
+# JWT (선택 - 기본값 있음)
+export JWT_SECRET=your-secret-key-min-32-characters  # 기본값 있음
+export JWT_ACCESS_EXPIRE=900000                       # 15분
+export JWT_REFRESH_EXPIRE=86400000                    # 24시간
 ```
 
-### 4. 애플리케이션 실행
+### 3. 빌드 및 실행
 
 ```bash
-./gradlew clean build
+./gradlew compileJava   # QueryDSL Q-Class 생성
+./gradlew build
 ./gradlew bootRun --args='--spring.profiles.active=dev'
 ```
 
-## 주요 기능
-
-### OAuth2 소셜 로그인
-- GitHub, Google, Kakao, Naver 지원
-- 최초 로그인 시 자동 회원가입
-- SHA-256 기반 12자리 고유 ID(eno) 생성
-
-### JWT 인증
-- Access Token: Redis 임시 저장 (60초) → 코드 교환 방식
-- Refresh Token: UUID 키로 Redis 저장, 쿠키에는 키만 전달
-- 토큰 블랙리스트: 로그아웃/재발급 시 기존 토큰 무효화
-- Redisson 분산 락: 동시 토큰 재발급 방지
-
-### 역할 기반 접근 제어
-- 3단계 권한: `ROLE_USER`, `ROLE_OPERATOR`, `ROLE_ADMIN`
-- 동적 역할 추가/제거 (ADMIN만 가능)
-
-### 캐싱 & 모니터링
-- Redis 사용자 캐시
-- P6Spy SQL 로깅 (쿼리 실행 시간 추적)
-- MDC 요청 추적 (traceId, userEno, roles)
-
 ## API 엔드포인트
 
-### 인증 (Public)
+### 인증
 
-```bash
-# OAuth2 로그인 시작
-GET /oauth2/authorization/{provider}  # provider: github, google, kakao, naver
+| Method | Endpoint | 설명 |
+|--------|----------|------|
+| GET | `/oauth2/authorization/{provider}` | OAuth2 로그인 (github, google, kakao, naver) |
+| POST | `/api/auth/exchange-token` | 코드 → Access Token 교환 |
+| POST | `/api/auth/reissue-token` | Access Token 재발급 (Refresh Cookie 필요) |
+| POST | `/api/auth/logout` | 로그아웃 |
 
-# 인증 코드 → Access Token 교환
-POST /api/auth/exchange-token
-Body: { "code": "temporary_code" }
-
-# Access Token 재발급
-POST /api/auth/reissue-token
-Cookie: refresh=uuid-key
-
-# 로그아웃
-POST /api/auth/logout
-Cookie: refresh=uuid-key
+**exchange-token:**
+```
+Request:  { "code": "임시코드" }
+Response: { "access": "Bearer eyJ..." }
 ```
 
-### 사용자 관리 (ADMIN Only)
-
-```bash
-# 역할 추가
-POST /api/users/roles/add
-Body: { "eno": "user_id", "roleType": "ROLE_OPERATOR" }
-
-# 역할 제거
-POST /api/users/roles/remove
-Body: { "eno": "user_id", "roleType": "ROLE_OPERATOR" }
-
-# 사용자 삭제
-POST /api/users/delete
-Body: { "eno": "user_id" }
-
-# 특정 사용자 캐시 무효화
-POST /api/users/cache/evict
-Body: { "eno": "user_id" }
-
-# 모든 사용자 캐시 무효화
-POST /api/users/cache/evict-all
+**reissue-token:**
+```
+Response Header: Authorization: Bearer eyJ...
+Response Cookie: refresh={새 UUID}
 ```
 
-**인증 필요 API**: `Authorization: Bearer <access_token>` 헤더 필수
+### 사용자 관리 (ADMIN 전용)
 
-## 개발 가이드
+| Method | Endpoint | 설명 |
+|--------|----------|------|
+| POST | `/api/users/roles/add` | 역할 추가 |
+| POST | `/api/users/roles/remove` | 역할 제거 |
+| POST | `/api/users/delete` | 사용자 삭제 |
+| POST | `/api/users/cache/evict` | 사용자 캐시 삭제 |
+| POST | `/api/users/cache/evict-all` | 전체 캐시 삭제 |
 
-### 빌드 & 테스트
-
-```bash
-# QueryDSL Q-Class 생성
-./gradlew compileJava
-
-# 빌드
-./gradlew build
-
-# 테스트
-./gradlew test
-
-# 클린 빌드 (generated 폴더 삭제)
-./gradlew clean
+**역할 요청 Body:**
+```json
+{ "eno": "a1B2c3D4e5F6", "roleType": "ROLE_OPERATOR" }
 ```
 
-### 프로젝트 구조
+**역할 종류:** `ROLE_USER`, `ROLE_OPERATOR`, `ROLE_ADMIN`
 
-**Clean Architecture** 기반 4계층 구조:
+## 프로젝트 구조
 
 ```
 src/main/java/com/hello/asset/
-├── domain/                  # 도메인 모델 & 비즈니스 로직
-│   ├── auth/                # 인증 도메인 (토큰, 역할)
-│   │   ├── model/           # 엔티티, VO
-│   │   └── ...
-│   └── user/                # 사용자 도메인
-│       ├── model/           # User 엔티티, VO
-│       ├── repository/      # Repository 인터페이스
-│       ├── event/           # 도메인 이벤트
-│       └── exception/       # 도메인 예외
-│
-├── application/             # 애플리케이션 서비스 (Use Cases)
-│   ├── auth/                # 인증 유스케이스
-│   │   └── AuthService      # 로그인, 로그아웃, 토큰 재발급
-│   └── user/                # 사용자 유스케이스
-│       ├── UserCacheService # 사용자 CRUD, 역할 관리
-│       └── dto/             # 서비스 레벨 DTO
-│
-├── infrastructure/          # 외부 의존성 & 기술 구현체
-│   ├── persistence/         # JPA 엔티티, 구현체
-│   │   ├── common/          # Audit 엔티티, Auditor
-│   │   └── user/            # UserEntity, RepositoryImpl
-│   ├── security/            # Spring Security & JWT
-│   │   ├── oauth/           # OAuth2 설정, 핸들러
-│   │   ├── jwt/             # JWT Provider, Filter
-│   │   └── filter/          # 인증 필터
-│   ├── redis/               # Redis 토큰 저장소
-│   ├── cache/               # 캐시 설정, 리스너
-│   └── common/              # P6Spy, Clock, Utils
-│
-└── interfaces/              # 외부 인터페이스 (API)
-    └── rest/                # REST API 컨트롤러
-        ├── auth/            # AuthController
-        └── user/            # UserController
+├── domain/           # 순수 비즈니스 로직 (외부 의존성 없음)
+│   ├── auth/         # Token 값 객체
+│   └── user/         # User 엔티티, Repository 인터페이스, 도메인 이벤트
+├── application/      # 유스케이스 (AuthService, UserCacheService)
+├── infrastructure/   # 기술 구현체 (JPA, Security, Redis, Cache)
+└── interfaces/       # REST 컨트롤러
 ```
 
-**계층 의존성**: `Interfaces` → `Application` → `Domain` ← `Infrastructure`
-- Domain은 외부 의존성 없음 (순수 비즈니스 로직)
-- Infrastructure는 Domain 인터페이스 구현
+**의존성 방향:** `Interfaces → Application → Domain ← Infrastructure`
 
 ## 핵심 설계
 
-### 1. 사용자 식별 (eno)
-
-```java
-subjectId = "{provider}::{providerId}"  // 예: "github::12345"
-eno = SHA256(subjectId).substring(0, 12)  // 12자리 해시 ID
-```
-
-- URL 안전, 비순차적 ID
-- 충돌 시 최대 5회 재시도 (exponential backoff)
-
-### 2. 토큰 보안
-
-**Refresh Token은 쿠키에 직접 저장하지 않음**
-```
-Cookie: refresh=550e8400e29b41d4a716446655440000 (UUID 키)
-Redis: {UUID} → JWT Refresh Token (실제 토큰)
-```
-
-**이유**:
-- 서버측 즉시 무효화 가능
-- 쿠키 크기 감소
-- 토큰 탈취 시 UUID만으로는 무용지물
-
-### 3. OAuth 콜백 처리
+### 사용자 식별자 (eno)
 
 ```
-OAuth Provider → Backend → Access Token을 Redis에 60초 저장
-→ Frontend로 리다이렉트 (code 파라미터)
-→ Frontend가 /api/auth/exchange-token 호출
-→ Access Token 반환 후 Redis에서 삭제
+"{provider}::{providerId}" → SHA-256 해시 → 62진수 문자 매핑 → 12자리
+예: "github::12345678" → "a1B2c3D4e5F6"
 ```
 
-**이유**: URL에 토큰 노출 방지 (브라우저 히스토리)
+### 토큰 흐름
 
-### 4. 동시성 제어
+1. **OAuth 콜백**: Access Token을 Redis에 60초 저장, 프론트엔드로 `code` 전달
+2. **토큰 교환**: `/api/auth/exchange-token`으로 `code` → Access Token 교환
+3. **Refresh Token**: UUID를 HTTP-Only Cookie에 저장, 실제 JWT는 Redis에 저장
 
-토큰 재발급 시 Redisson 분산 락 사용
-```java
-RLock lock = redissonClient.getLock("lock:refresh:" + redisKey)
-lock.tryLock(10, 5, TimeUnit.SECONDS)
-```
+### 신규 가입 기본 역할
+
+`ROLE_USER`, `ROLE_ADMIN` (User.java:190-194)
 
 ## OAuth2 Provider 설정
 
-각 Provider 설정 시 Redirect URI:
+각 Provider에서 Redirect URI 등록:
 
-- GitHub: `http://localhost:8090/login/oauth2/code/github`
-- Google: `http://localhost:8090/login/oauth2/code/google`
-- Kakao: `http://localhost:8090/login/oauth2/code/kakao`
-- Naver: `http://localhost:8090/login/oauth2/code/naver`
-
-## CORS 설정
-
-- **허용 Origin**: `http://localhost:3000`
-- **Credentials**: true (쿠키 포함)
-- **Exposed Headers**: `Authorization`, `Set-Cookie`, `X-Trace-Id`
-
-## 주의사항
-
-### QueryDSL Q-Class 미생성 시
-
-```bash
-./gradlew clean compileJava
-ls -la src/main/generated/  # 확인
+```
+http://localhost:8090/login/oauth2/code/{provider}
 ```
 
-### 토큰 재발급 401 오류
-
-```bash
-# Redis에 refresh token 존재 확인
-redis-cli
-> GET {uuid-from-cookie}
-
-# 블랙리스트 확인
-> GET blacklist:{token}
-```
-
-### 역할 변경 후 캐시 미반영
-
-```bash
-# 수동 캐시 무효화 필요
-POST /api/users/cache/evict
-```
-
-
-## 프로파일
-
-- **dev**: 개발 환경 (상세 로깅, SQL 출력)
-- **prod**: 운영 환경 (경고 레벨, 성능 최적화)
-
-```bash
-./gradlew bootRun --args='--spring.profiles.active=prod'
-```
+| Provider | Developer Console |
+|----------|-------------------|
+| GitHub | https://github.com/settings/developers |
+| Google | https://console.cloud.google.com/apis/credentials |
+| Kakao | https://developers.kakao.com/console/app |
+| Naver | https://developers.naver.com/apps |
